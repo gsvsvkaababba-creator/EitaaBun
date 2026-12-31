@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import Caller from '../MTCaller';
-import { PeerType, generateWebImei, savePath } from '../utils';
+import { PeerType } from '../utils';
 import Controller from './Controller';
 import SessionManager from './SessionManager';
 
@@ -387,26 +387,46 @@ class MessageController extends Controller {
         try {
             const caller: Caller = SessionManager.getMe().get(phone);
             const dialogsRes: any = await this.callMethod(
-                async () => await caller.getDialogs(0, 20, 0),
+                async () => await caller.getDialogs(0, 30, 0),
                 resp,
                 phone,
                 caller
             );
-            if (!dialogsRes || !dialogsRes.dialogs) {
+            if (!dialogsRes || !Array.isArray(dialogsRes.messages)) {
+                if (!resp.headersSent) {
+                    resp.send({ ok: false, code: "", error: "no messages" });
+                }
                 return;
             }
-            const msgs: any[] = Array.isArray(dialogsRes.messages) ? dialogsRes.messages : [];
-            for (const m of msgs) {
+
+            const sorted = [...dialogsRes.messages].sort(
+                (a, b) => Number(b?.date || 0) - Number(a?.date || 0)
+            );
+
+            for (const m of sorted) {
                 const txt = String(m?.message || "");
-                const match = txt.match(/(?<!\d)(\d{5,6})(?!\d)/);
+                if (!txt.includes("کد ورود") && !txt.includes("ایتا")) continue;
+                const match = txt.match(/(?<!\d)(\d{5})(?!\d)/);
                 if (match) {
-                    resp.send({ ok: true, code: match[1] });
+                    resp.send({ ok: true, code: match[1], date: m?.date || 0 });
                     return;
                 }
             }
+
+            for (const m of sorted) {
+                const txt = String(m?.message || "");
+                const match = txt.match(/(?<!\d)(\d{5})(?!\d)/);
+                if (match) {
+                    resp.send({ ok: true, code: match[1], date: m?.date || 0 });
+                    return;
+                }
+            }
+
             resp.send({ ok: false, code: "", error: "code not found" });
-        } catch (e) {
-            this.sendError(resp, "error in latestCode");
+        } catch {
+            if (!resp.headersSent) {
+                this.sendError(resp, "error in latestCode");
+            }
         }
     }
 
