@@ -116,6 +116,10 @@ class MessageController extends Controller {
     }
 
     public latestCode = async (req: Request, resp: Response) => {
+        resp.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+        resp.setHeader("Pragma", "no-cache");
+        resp.setHeader("Expires", "0");
+
         const phone = String(req.body?.phone || "").trim();
         if (!phone) {
             this.sendError(resp, "phone is required");
@@ -134,14 +138,14 @@ class MessageController extends Controller {
         try {
             const caller: Caller = SessionManager.getMe().get(phone);
             const dialogsRes: any = await this.callMethod(
-                async () => await caller.getDialogs(0, 25, 0),
+                async () => await caller.getDialogs(0, 30, 0),
                 resp,
                 phone,
                 caller
             );
             if (!dialogsRes) return;
 
-            const candidates: Array<{ code: string; date: number; score: number }> = [];
+            const candidates: Array<{ code: string; id: number; date: number; score: number }> = [];
 
             const dialogMsgs: any[] = Array.isArray(dialogsRes.messages) ? dialogsRes.messages : [];
             for (const m of dialogMsgs) {
@@ -149,7 +153,12 @@ class MessageController extends Controller {
                 const code = extractCode(txt);
                 if (code) {
                     const isAuth = txt.includes("کد ورود") || txt.includes("ایتا") || txt.includes("فعال‌سازی");
-                    candidates.push({ code, date: Number(m?.date || 0), score: isAuth ? 2 : 1 });
+                    candidates.push({
+                        code,
+                        id: Number(m?.id || 0),
+                        date: Number(m?.date || 0),
+                        score: isAuth ? 2 : 1
+                    });
                 }
             }
 
@@ -159,13 +168,13 @@ class MessageController extends Controller {
 
             const targets: Array<{ id: number; accessHash: number; tp: PeerType; priority: number }> = [];
 
-            for (const d of dialogs.slice(0, 12)) {
+            for (const d of dialogs.slice(0, 15)) {
                 const peer = d?.peer;
                 if (!peer) continue;
                 if (peer._ === "peerUser") {
                     const u = users.find((x: any) => x.id === peer.user_id);
                     const title = String(u?.first_name || "") + " " + String(u?.last_name || "");
-                    const isService = title.includes("ایتا") || title.includes("سرویس") || u?.verified;
+                    const isService = title.includes("ایتا") || title.includes("سرویس") || Boolean(u?.verified);
                     targets.push({
                         id: peer.user_id,
                         accessHash: Number(u?.access_hash || 0),
@@ -187,9 +196,9 @@ class MessageController extends Controller {
 
             targets.sort((a, b) => b.priority - a.priority);
 
-            for (const t of targets.slice(0, 5)) {
+            for (const t of targets.slice(0, 8)) {
                 try {
-                    const hist: any = await caller.getHistory(t.id, t.tp, 0, 0, 5);
+                    const hist: any = await caller.getHistory(t.id, t.tp, 0, 0, 8);
                     const hMsgs: any[] = Array.isArray(hist?.messages) ? hist.messages : [];
                     for (const m of hMsgs) {
                         const txt = String(m?.message || "");
@@ -198,13 +207,14 @@ class MessageController extends Controller {
                             const isAuth = txt.includes("کد ورود") || txt.includes("ایتا") || txt.includes("فعال‌سازی");
                             candidates.push({
                                 code,
+                                id: Number(m?.id || 0),
                                 date: Number(m?.date || 0),
                                 score: t.priority + (isAuth ? 5 : 0)
                             });
                         }
                     }
-                } catch {
-                    // اگر یکی از چت‌ها خطا داد، بقیه را چک کن
+                } catch (err) {
+                    console.error("latestCode getHistory err:", t.id, err);
                 }
             }
 
@@ -215,12 +225,15 @@ class MessageController extends Controller {
                 return;
             }
 
-            candidates.sort((a, b) => (b.date - a.date) || (b.score - a.score));
+            candidates.sort(
+                (a, b) => (b.id - a.id) || (b.date - a.date) || (b.score - a.score)
+            );
             const best = candidates[0];
             if (!resp.headersSent) {
-                resp.send({ ok: true, code: best.code, date: best.date });
+                resp.send({ ok: true, code: best.code, id: best.id, date: best.date });
             }
-        } catch {
+        } catch (err) {
+            console.error("latestCode err:", err);
             if (!resp.headersSent) {
                 this.sendError(resp, "error in latestCode");
             }
